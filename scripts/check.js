@@ -688,12 +688,15 @@ const json = (payload) => payload.components.map((c) => c.toJSON());
   await test('ticket topic round-trips and only matches ticket channels', () => {
     const topic = ticketUtil.buildTopic({ username: 'john', ownerId: OWNER, roleId: ROLE, logChannelId: LOG, type: ticketUtil.TICKET_TYPES.p });
     const channel = { type: ChannelType.GuildText, topic };
-    assert.deepEqual(ticketUtil.parseTicket(channel), { ownerId: OWNER, roleId: ROLE, logChannelId: LOG, type: ticketUtil.TICKET_TYPES.p });
+    assert.deepEqual(ticketUtil.parseTicket(channel), { ownerId: OWNER, roleId: ROLE, logChannelId: LOG, type: ticketUtil.TICKET_TYPES.p, number: 0 });
+    const numbered = ticketUtil.buildTopic({ username: 'john', ownerId: OWNER, roleId: ROLE, logChannelId: LOG, type: ticketUtil.TICKET_TYPES.d, number: 42 });
+    assert.equal(ticketUtil.parseTicket({ type: ChannelType.GuildText, topic: numbered }).number, 42);
     // older tickets without a type still work
     assert.equal(ticketUtil.parseTicket({ type: ChannelType.GuildText, topic: `x owner:${OWNER} role:${ROLE} log:${LOG}` }).type.key, 'other');
     assert.equal(ticketUtil.parseTicket({ type: ChannelType.GuildText, topic: 'general chat' }), null);
     assert.equal(ticketUtil.parseTicket({ type: ChannelType.GuildVoice, topic }), null);
     assert.equal(ticketUtil.ticketChannelName('John.Doe_99'), 'ticket-john-doe-99');
+    assert.equal(ticketUtil.ticketChannelName('John.Doe_99', ticketUtil.TICKET_TYPES.p, 7), 'product-0007-john-doe-99');
     assert.equal(ticketUtil.ticketChannelName('John.Doe_99', ticketUtil.TICKET_TYPES.p), 'product-john-doe-99');
     assert.equal(ticketUtil.ticketChannelName('John.Doe_99', ticketUtil.TICKET_TYPES.d), 'discord-john-doe-99');
     assert.equal(ticketUtil.ticketChannelName('...'), 'ticket-user');
@@ -721,7 +724,10 @@ const json = (payload) => payload.components.map((c) => c.toJSON());
     const created = [];
     const sentIn = [];
     const replies = [];
-    const logChannel = { id: LOG };
+    const botId = 'botid';
+    const closedPost = { author: { id: botId }, embeds: [{ title: 'Ticket #0041 closed' }] };
+    const strangerPost = { author: { id: 'someone' }, embeds: [{ title: 'Ticket #0999 closed' }] };
+    const logChannel = { id: LOG, messages: { fetch: async () => new Collection([['1', closedPost], ['2', strangerPost]]) } };
     const guild = {
       name: 'Guild',
       roles: { everyone: { id: 'everyone' }, fetch: async () => ({ id: ROLE }) },
@@ -738,6 +744,7 @@ const json = (payload) => payload.components.map((c) => c.toJSON());
     const interaction = {
       customId: `ticket:submit:${ROLE}:${CAT}:${LOG}:p`,
       guild,
+      client: { user: { id: botId } },
       user: { id: OWNER, username: 'John.Doe' },
       fields: { getTextInputValue: () => 'I cannot download my purchase' },
       deferReply: async () => {},
@@ -746,18 +753,50 @@ const json = (payload) => payload.components.map((c) => c.toJSON());
     };
     await loadInteractions().get('ticket:submit').execute(interaction);
     assert.equal(created.length, 1);
-    assert.equal(created[0].name, 'product-john-doe');
+    assert.equal(created[0].name, 'product-0042-john-doe');
     assert.equal(created[0].parent, CAT);
     assert.deepEqual(ticketUtil.parseTicket({ type: ChannelType.GuildText, topic: created[0].topic }), {
       ownerId: OWNER,
       roleId: ROLE,
       logChannelId: LOG,
       type: ticketUtil.TICKET_TYPES.p,
+      number: 42,
     });
-    assert.match(JSON.stringify(sentIn[0].components.map((c) => c.toJSON())), /Product Support/);
+    assert.match(JSON.stringify(sentIn[0].components.map((c) => c.toJSON())), /Product Support . Ticket #0042/);
     assert.ok(created[0].permissionOverwrites.some((o) => o.id === 'everyone' && o.deny.length));
     assert.equal(sentIn.length, 1);
     assert.match(replies.at(-1), /Your ticket is ready/);
+  });
+
+  await test('two tickets opened at the same moment get different numbers', async () => {
+    const cache = new Collection();
+    const guild = {
+      roles: { everyone: { id: 'everyone' }, fetch: async () => ({ id: ROLE }) },
+      channels: {
+        cache,
+        fetch: async () => ({ id: LOG, messages: { fetch: async () => new Collection() } }),
+        create: async (options) => {
+          await new Promise((r) => setTimeout(r, 10));
+          const channel = { id: options.name, type: ChannelType.GuildText, topic: options.topic, send: async () => {}, delete: async () => {} };
+          cache.set(channel.id, channel);
+          return channel;
+        },
+      },
+      members: { me: { id: 'botid' } },
+    };
+    const open = (userId, name) =>
+      loadInteractions().get('ticket:submit').execute({
+        customId: `ticket:submit:${ROLE}:0:${LOG}:o`,
+        guild,
+        client: { user: { id: 'botid' } },
+        user: { id: userId, username: name },
+        fields: { getTextInputValue: () => 'need help please' },
+        deferReply: async () => {},
+        editReply: async () => {},
+        reply: async () => {},
+      });
+    await Promise.all([open('600000000000000001', 'anna'), open('600000000000000002', 'ben')]);
+    assert.deepEqual([...cache.keys()].sort(), ['ticket-0001-anna', 'ticket-0002-ben']);
   });
 
   await test('a user with an open ticket cannot open a second one', async () => {
@@ -800,7 +839,7 @@ const json = (payload) => payload.components.map((c) => c.toJSON());
   });
 
   function closeFixture({ logFails = false } = {}) {
-    const topic = ticketUtil.buildTopic({ username: 'john', ownerId: OWNER, roleId: ROLE, logChannelId: LOG, type: ticketUtil.TICKET_TYPES.d });
+    const topic = ticketUtil.buildTopic({ username: 'john', ownerId: OWNER, roleId: ROLE, logChannelId: LOG, type: ticketUtil.TICKET_TYPES.d, number: 42 });
     const author = { username: 'john', bot: false, displayAvatarURL: () => 'https://cdn.example.com/a.png' };
     const make = (id, content, ts) => ({
       id,
@@ -855,6 +894,7 @@ const json = (payload) => payload.components.map((c) => c.toJSON());
     assert.equal(state.logged.length, 1);
     const file = state.logged[0].files[0];
     assert.equal(file.name, 'transcript-ticket-john.html');
+    assert.equal(state.logged[0].embeds[0].toJSON().title, 'Ticket #0042 closed');
     assert.ok(state.logged[0].embeds[0].toJSON().fields.some((f) => f.name === 'Type' && /Discord Support/.test(f.value)));
     const html = file.attachment.toString('utf8');
     assert.ok(html.indexOf('first') < html.indexOf('second') && html.indexOf('second') < html.indexOf('last'));

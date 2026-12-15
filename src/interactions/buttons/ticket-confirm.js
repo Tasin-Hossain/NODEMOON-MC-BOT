@@ -3,7 +3,7 @@ const config = require('../../config');
 const logger = require('../../logger');
 const messages = require('../../constants/messages');
 const { ephemeral } = require('../../utils/respond');
-const { isTicketStaff, parseTicket, sleep } = require('../../utils/ticket');
+const { formatNumber, isTicketStaff, parseTicket, sleep } = require('../../utils/ticket');
 const { buildTranscriptHtml, fetchAllMessages } = require('../../utils/transcript');
 
 const closing = new Set(); // channel ids being closed right now (in memory only)
@@ -33,7 +33,7 @@ module.exports = {
       const owner = await interaction.client.users.fetch(ticket.ownerId).catch(() => null);
       const embed = new EmbedBuilder()
         .setColor(config.colors.left)
-        .setTitle('Ticket closed')
+        .setTitle(ticket.number ? `Ticket #${formatNumber(ticket.number)} closed` : 'Ticket closed')
         .addFields(
           { name: 'Ticket', value: `#${channel.name}`, inline: true },
           { name: 'Type', value: `${ticket.type.emoji} ${ticket.type.label}`, inline: true },

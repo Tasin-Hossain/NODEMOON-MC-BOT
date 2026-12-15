@@ -26,8 +26,8 @@ async function sendPanel(interaction) {
     return interaction.reply(ephemeral(messages.ticketPanelNeedPerms));
   }
   const logPerms = logChannel.permissionsFor(me);
-  if (!logPerms?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles])) {
-    return interaction.reply(ephemeral(`I need **View Channel**, **Send Messages** and **Attach Files** in <#${logChannel.id}>.`));
+  if (!logPerms?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.ReadMessageHistory])) {
+    return interaction.reply(ephemeral(`I need **View Channel**, **Send Messages**, **Attach Files** and **Read Message History** in <#${logChannel.id}>.`));
   }
   if (category && !category.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ManageChannels])) {
     return interaction.reply(ephemeral(messages.ticketCategoryPerms(category.id)));

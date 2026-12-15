@@ -8,12 +8,15 @@ const { loadInteractions } = require('./handlers/interactions');
 const { registerEvents } = require('./handlers/events');
 
 function createClient() {
+  const intents = [GatewayIntentBits.Guilds];
+  if (config.welcomeEnabled) intents.push(GatewayIntentBits.GuildMembers);
+  if (config.ticketTranscripts) intents.push(GatewayIntentBits.MessageContent);
+
   return new Client({
     // Slash commands, buttons and modals need only Guilds. Welcome messages also need the
     // privileged GuildMembers intent (turn it on in the Developer Portal, or set WELCOME_MESSAGES=false).
-    intents: config.welcomeEnabled
-      ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers]
-      : [GatewayIntentBits.Guilds],
+    // Ticket transcripts need the privileged MessageContent intent (or set TICKET_TRANSCRIPTS=false).
+    intents,
     // Never ping anyone by accident (role mentions in panels still display fine).
     allowedMentions: { parse: [], repliedUser: false },
     // Keep memory low: this bot doesn't need message or reaction caches.

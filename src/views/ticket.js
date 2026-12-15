@@ -11,6 +11,7 @@ const {
   TextDisplayBuilder,
 } = require('discord.js');
 const { clip } = require('../utils/text');
+const { formatNumber } = require('../utils/ticket');
 
 const DEFAULT_TITLE = 'Support';
 const DEFAULT_DESCRIPTION = 'Need help? Click the button below to open a private ticket with our team.';
@@ -48,11 +49,11 @@ function buildTicketPanel({ title, description, banner, roleId, categoryId, logC
 }
 
 // First message inside a new ticket channel. Pings the owner and the support role.
-function buildTicketOpened({ ownerId, roleId, reason, type }) {
+function buildTicketOpened({ ownerId, roleId, reason, type, number }) {
   const container = new ContainerBuilder()
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `## ${type.emoji} ${type.label}\n<@${ownerId}>, thanks for reaching out! <@&${roleId}> will be with you shortly.`
+        `## ${type.emoji} ${type.label}${number ? ` · Ticket #${formatNumber(number)}` : ''}\n<@${ownerId}>, thanks for reaching out! <@&${roleId}> will be with you shortly.`
       )
     )
     .addSeparatorComponents(new SeparatorBuilder())

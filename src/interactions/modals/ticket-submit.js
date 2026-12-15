@@ -4,7 +4,16 @@ const messages = require('../../constants/messages');
 const cooldown = require('../../utils/cooldown');
 const { ephemeral } = require('../../utils/respond');
 const { buildTicketOpened } = require('../../views/ticket');
-const { OVERWRITE_ALLOW, TICKET_TYPES, buildTopic, findOpenTicket, parsePanelId, ticketChannelName } = require('../../utils/ticket');
+const {
+  OVERWRITE_ALLOW,
+  TICKET_TYPES,
+  buildTopic,
+  findOpenTicket,
+  nextTicketNumber,
+  parsePanelId,
+  ticketChannelName,
+  withLock,
+} = require('../../utils/ticket');
 
 // Form from the "Open Ticket" button (ticket:open). Creates the private channel.
 module.exports = {
@@ -41,20 +50,24 @@ module.exports = {
 
     let channel;
     try {
-      channel = await guild.channels.create({
-        name: ticketChannelName(user.username, type),
-        type: ChannelType.GuildText,
-        parent: parent?.id,
-        topic: buildTopic({ username: user.username, ownerId: user.id, roleId: role.id, logChannelId: logChannel.id, type }),
-        reason: `${type.label} ticket opened by ${user.username}`,
-        permissionOverwrites: [
-          { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
-          { id: user.id, allow: OVERWRITE_ALLOW },
-          { id: role.id, allow: OVERWRITE_ALLOW },
-          { id: guild.members.me.id, allow: [...OVERWRITE_ALLOW, PermissionFlagsBits.ManageChannels] },
-        ],
+      let number;
+      channel = await withLock(guild.id, async () => {
+        number = await nextTicketNumber(guild, logChannel, interaction.client.user.id);
+        return guild.channels.create({
+          name: ticketChannelName(user.username, type, number),
+          type: ChannelType.GuildText,
+          parent: parent?.id,
+          topic: buildTopic({ username: user.username, ownerId: user.id, roleId: role.id, logChannelId: logChannel.id, type, number }),
+          reason: `${type.label} ticket #${number} opened by ${user.username}`,
+          permissionOverwrites: [
+            { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+            { id: user.id, allow: OVERWRITE_ALLOW },
+            { id: role.id, allow: OVERWRITE_ALLOW },
+            { id: guild.members.me.id, allow: [...OVERWRITE_ALLOW, PermissionFlagsBits.ManageChannels] },
+          ],
+        });
       });
-      await channel.send(buildTicketOpened({ ownerId: user.id, roleId: role.id, reason, type }));
+      await channel.send(buildTicketOpened({ ownerId: user.id, roleId: role.id, reason, type, number }));
     } catch (error) {
       logger.error('Could not create ticket:', error);
       if (channel) await channel.delete('Ticket setup failed').catch(() => {});
