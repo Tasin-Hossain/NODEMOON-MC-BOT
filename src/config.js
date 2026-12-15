@@ -27,6 +27,7 @@ const config = {
   ticketDmTranscript: process.env.TICKET_DM_TRANSCRIPT !== 'false',
   ticketMaxMessages: 2000,
   ticketDeleteDelaySeconds: 5,
+    autoRoleEnabled: process.env.AUTO_ROLE !== 'false',
   colors: {
     pending: 0x5865f2,
     approved: 0x57f287,

@@ -9,7 +9,7 @@ const { registerEvents } = require('./handlers/events');
 
 function createClient() {
   const intents = [GatewayIntentBits.Guilds];
-  if (config.welcomeEnabled) intents.push(GatewayIntentBits.GuildMembers);
+  if (config.welcomeEnabled || config.autoRoleEnabled) intents.push(GatewayIntentBits.GuildMembers);
   if (config.ticketTranscripts) intents.push(GatewayIntentBits.MessageContent);
 
   return new Client({

@@ -87,6 +87,13 @@ function init() {
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (guild_id, user_id)
     );
+
+    -- /autorole: the role every new member gets on join.
+    CREATE TABLE IF NOT EXISTS autorole_settings (
+      guild_id TEXT PRIMARY KEY,
+      role_id  TEXT NOT NULL,
+      enabled  INTEGER NOT NULL DEFAULT 1
+    );
   `);
 
   // Giveaways created before the card got an image and description need the new columns.
@@ -151,6 +158,12 @@ function init() {
         message    = excluded.message,
         enabled    = excluded.enabled
     `),
+        getAutorole: db.prepare('SELECT * FROM autorole_settings WHERE guild_id = ?'),
+    upsertAutorole: db.prepare(`
+      INSERT INTO autorole_settings (guild_id, role_id, enabled) VALUES (@guildId, @roleId, 1)
+      ON CONFLICT(guild_id) DO UPDATE SET role_id = excluded.role_id, enabled = 1
+    `),
+    setAutoroleEnabled: db.prepare('UPDATE autorole_settings SET enabled = ? WHERE guild_id = ?'),
     insertGiveaway: db.prepare(`
       INSERT INTO giveaways (guild_id, channel_id, host_id, prize, description, image, winners, required_role_id, ends_at, created_at)
       VALUES (@guildId, @channelId, @hostId, @prize, @description, @image, @winners, @requiredRoleId, @endsAt, @createdAt)
@@ -191,6 +204,9 @@ const toWelcome = (row) =>
   row
     ? { guildId: row.guild_id, channelId: row.channel_id, message: row.message, enabled: row.enabled === 1 }
     : null;
+
+const toAutorole = (row) =>
+  row ? { guildId: row.guild_id, roleId: row.role_id, enabled: row.enabled === 1 } : null;    
 
 const toGiveaway = (row) => {
   if (!row) return null;
@@ -251,6 +267,23 @@ module.exports = {
     ready();
     stmts.upsertSettings.run({ guildId, customerRoleId, logChannelId });
     return toSettings(stmts.getSettings.get(guildId));
+  },
+
+    // ---- auto role ----
+  getAutorole(guildId) {
+    ready();
+    return toAutorole(stmts.getAutorole.get(guildId));
+  },
+
+  saveAutorole({ guildId, roleId }) {
+    ready();
+    stmts.upsertAutorole.run({ guildId, roleId });
+    return toAutorole(stmts.getAutorole.get(guildId));
+  },
+
+  setAutoroleEnabled(guildId, enabled) {
+    ready();
+    return stmts.setAutoroleEnabled.run(enabled ? 1 : 0, guildId).changes > 0;
   },
 
   createVerification({ guildId, userId, username, orderId }) {
@@ -445,6 +478,7 @@ module.exports = {
     return stmts.purgeGiveaways.run(olderThan).changes;
   },
 
+  
   close() {
     if (db) {
       db.close();
