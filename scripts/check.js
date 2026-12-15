@@ -4,7 +4,7 @@ process.env.DB_PATH = ':memory:';
 process.env.LOG_LEVEL = 'error';
 
 const assert = require('node:assert/strict');
-const { Events, MessageFlags, version } = require('discord.js');
+const { ChannelType, Collection, Events, MessageFlags, version } = require('discord.js');
 
 const db = require('../src/database');
 const { loadCommands } = require('../src/handlers/commands');
@@ -13,6 +13,10 @@ const { loadEvents } = require('../src/handlers/events');
 const { buildPost } = require('../src/views/post');
 const { buildRules } = require('../src/views/rules');
 const { buildVerifyPanel } = require('../src/views/verifyPanel');
+const { buildTicketPanel, buildTicketOpened } = require('../src/views/ticket');
+const ticketUtil = require('../src/utils/ticket');
+const { formatText, buildTranscriptHtml } = require('../src/utils/transcript');
+const appConfig = require('../src/config');
 
 let passed = 0;
 async function test(name, fn) {
@@ -47,7 +51,7 @@ const json = (payload) => payload.components.map((c) => c.toJSON());
 
   await test('commands load, are unique and serialize', () => {
     const commands = loadCommands();
-    assert.deepEqual([...commands.keys()].sort(), ['giveaway', 'ping', 'post', 'rules', 'setup', 'verify', 'verify-panel', 'welcome']);
+    assert.deepEqual([...commands.keys()].sort(), ['giveaway', 'ping', 'post', 'rules', 'setup', 'ticket', 'verify', 'verify-panel', 'welcome']);
     for (const command of commands.values()) {
       const body = command.data.toJSON();
       assert.ok(body.name && body.description);
@@ -646,6 +650,234 @@ const json = (payload) => payload.components.map((c) => c.toJSON());
     await verify.execute(r.interaction);
     assert.match(r.replies[0], /Move my role/);
     assert.equal(db.getVerification(c).status, 'approved');
+  });
+
+
+  // ---------- tickets (stateless: nothing is stored in SQLite) ----------
+  const ROLE = '111111111111111111';
+  const LOG = '222222222222222222';
+  const CAT = '333333333333333333';
+  const OWNER = '444444444444444444';
+  const STAFF = '555555555555555555';
+
+  await test('ticket interactions route and panel ids fit Discord limits', () => {
+    const handlers = loadInteractions();
+    const id = `ticket:open:${ROLE}:${CAT}:${LOG}`;
+    assert.ok(id.length <= 100);
+    assert.equal(resolveInteraction(handlers, id), resolveInteraction(handlers, 'ticket:open'));
+    assert.equal(resolveInteraction(handlers, id.replace('open', 'submit')), resolveInteraction(handlers, 'ticket:submit'));
+    assert.equal(resolveInteraction(handlers, id.replace('open', 'type')), resolveInteraction(handlers, 'ticket:type'));
+    assert.ok(`${id.replace('open', 'submit')}:p`.length <= 100);
+    assert.equal(resolveInteraction(handlers, `${id.replace('open', 'submit')}:p`), resolveInteraction(handlers, 'ticket:submit'));
+    for (const key of ['ticket:close', 'ticket:confirm']) assert.ok(resolveInteraction(handlers, key), key);
+    assert.deepEqual(ticketUtil.parsePanelId(id), { roleId: ROLE, categoryId: CAT, logChannelId: LOG });
+    assert.equal(ticketUtil.parsePanelId(`ticket:open:${ROLE}:0:${LOG}`).categoryId, null);
+    assert.equal(ticketUtil.parsePanelId('ticket:open:abc:0:def'), null);
+  });
+
+  await test('ticket views are valid Components V2 messages', () => {
+    const panel = buildTicketPanel({ banner: 'https://example.com/b.png', roleId: ROLE, categoryId: null, logChannelId: LOG });
+    const opened = buildTicketOpened({ ownerId: OWNER, roleId: ROLE, reason: '@everyone help '.repeat(200), type: ticketUtil.TICKET_TYPES.p });
+    for (const m of [panel, opened]) {
+      assert.equal(m.flags, MessageFlags.IsComponentsV2);
+      assert.ok(textLength(json(m)) <= 4000);
+    }
+    assert.deepEqual(opened.allowedMentions, { users: [OWNER], roles: [ROLE] }); // never @everyone
+  });
+
+  await test('ticket topic round-trips and only matches ticket channels', () => {
+    const topic = ticketUtil.buildTopic({ username: 'john', ownerId: OWNER, roleId: ROLE, logChannelId: LOG, type: ticketUtil.TICKET_TYPES.p });
+    const channel = { type: ChannelType.GuildText, topic };
+    assert.deepEqual(ticketUtil.parseTicket(channel), { ownerId: OWNER, roleId: ROLE, logChannelId: LOG, type: ticketUtil.TICKET_TYPES.p });
+    // older tickets without a type still work
+    assert.equal(ticketUtil.parseTicket({ type: ChannelType.GuildText, topic: `x owner:${OWNER} role:${ROLE} log:${LOG}` }).type.key, 'other');
+    assert.equal(ticketUtil.parseTicket({ type: ChannelType.GuildText, topic: 'general chat' }), null);
+    assert.equal(ticketUtil.parseTicket({ type: ChannelType.GuildVoice, topic }), null);
+    assert.equal(ticketUtil.ticketChannelName('John.Doe_99'), 'ticket-john-doe-99');
+    assert.equal(ticketUtil.ticketChannelName('John.Doe_99', ticketUtil.TICKET_TYPES.p), 'product-john-doe-99');
+    assert.equal(ticketUtil.ticketChannelName('John.Doe_99', ticketUtil.TICKET_TYPES.d), 'discord-john-doe-99');
+    assert.equal(ticketUtil.ticketChannelName('...'), 'ticket-user');
+  });
+
+  await test('transcript escapes HTML and formats basic markdown', () => {
+    const msg = { mentions: { users: new Collection([['9', { username: 'amy' }]]), roles: new Collection() } };
+    const out = formatText('<script>alert(1)</script> **hi** <@9> https://a.com/x?y=1&z=2 `<b>`', msg, null);
+    assert.ok(!out.includes('<script>'));
+    assert.match(out, /&lt;script&gt;/);
+    assert.match(out, /<strong>hi<\/strong>/);
+    assert.match(out, /@amy/);
+    assert.match(out, /<a href="https:\/\/a\.com\/x\?y=1&amp;z=2"/);
+    assert.match(out, /<code>&lt;b&gt;<\/code>/);
+    const html = buildTranscriptHtml({ guildName: '<G>', channelName: 'ticket-x', openedBy: 'x', messages: [], truncated: true, maxMessages: 5 });
+    assert.ok(!html.includes('<G>'));
+    assert.match(html, /newest 5 messages/);
+  });
+
+  function fakeMember(roleIds = []) {
+    return { roles: roleIds };
+  }
+
+  await test('opening a ticket creates a private channel (no database use)', async () => {
+    const created = [];
+    const sentIn = [];
+    const replies = [];
+    const logChannel = { id: LOG };
+    const guild = {
+      name: 'Guild',
+      roles: { everyone: { id: 'everyone' }, fetch: async () => ({ id: ROLE }) },
+      channels: {
+        cache: new Collection(),
+        fetch: async (id) => (id === LOG ? logChannel : { id: CAT, type: ChannelType.GuildCategory }),
+        create: async (options) => {
+          created.push(options);
+          return { id: 'newchan', send: async (p) => sentIn.push(p), delete: async () => {} };
+        },
+      },
+      members: { me: { id: 'botid' } },
+    };
+    const interaction = {
+      customId: `ticket:submit:${ROLE}:${CAT}:${LOG}:p`,
+      guild,
+      user: { id: OWNER, username: 'John.Doe' },
+      fields: { getTextInputValue: () => 'I cannot download my purchase' },
+      deferReply: async () => {},
+      editReply: async (p) => replies.push(p),
+      reply: async (p) => replies.push(p),
+    };
+    await loadInteractions().get('ticket:submit').execute(interaction);
+    assert.equal(created.length, 1);
+    assert.equal(created[0].name, 'product-john-doe');
+    assert.equal(created[0].parent, CAT);
+    assert.deepEqual(ticketUtil.parseTicket({ type: ChannelType.GuildText, topic: created[0].topic }), {
+      ownerId: OWNER,
+      roleId: ROLE,
+      logChannelId: LOG,
+      type: ticketUtil.TICKET_TYPES.p,
+    });
+    assert.match(JSON.stringify(sentIn[0].components.map((c) => c.toJSON())), /Product Support/);
+    assert.ok(created[0].permissionOverwrites.some((o) => o.id === 'everyone' && o.deny.length));
+    assert.equal(sentIn.length, 1);
+    assert.match(replies.at(-1), /Your ticket is ready/);
+  });
+
+  await test('a user with an open ticket cannot open a second one', async () => {
+    const topic = ticketUtil.buildTopic({ username: 'john', ownerId: OWNER, roleId: ROLE, logChannelId: LOG });
+    const open = { id: 'existing', type: ChannelType.GuildText, topic };
+    const replies = [];
+    const interaction = {
+      customId: `ticket:open:${ROLE}:0:${LOG}`,
+      guild: { channels: { cache: new Collection([['existing', open]]) } },
+      user: { id: OWNER },
+      reply: async (p) => replies.push(p),
+    };
+    await loadInteractions().get('ticket:open').execute(interaction);
+    assert.match(replies[0].content, /already have an open ticket/);
+  });
+
+  await test('Open Ticket shows the 3 types, then the form remembers the choice', async () => {
+    const handlers = loadInteractions();
+    const replies = [];
+    const base = { guild: { channels: { cache: new Collection() } }, user: { id: OWNER } };
+
+    await handlers.get('ticket:open').execute({
+      ...base,
+      customId: `ticket:open:${ROLE}:${CAT}:${LOG}`,
+      reply: async (p) => replies.push(p),
+    });
+    const menu = replies[0].components[0].toJSON().components[0];
+    assert.equal(menu.custom_id, `ticket:type:${ROLE}:${CAT}:${LOG}`);
+    assert.deepEqual(menu.options.map((o) => o.label), ['Product Support', 'Discord Support', 'Others']);
+
+    let modal;
+    await handlers.get('ticket:type').execute({
+      ...base,
+      customId: menu.custom_id,
+      values: ['d'],
+      showModal: async (m) => (modal = m.toJSON()),
+    });
+    assert.equal(modal.custom_id, `ticket:submit:${ROLE}:${CAT}:${LOG}:d`);
+    assert.equal(modal.title, 'Discord Support');
+  });
+
+  function closeFixture({ logFails = false } = {}) {
+    const topic = ticketUtil.buildTopic({ username: 'john', ownerId: OWNER, roleId: ROLE, logChannelId: LOG, type: ticketUtil.TICKET_TYPES.d });
+    const author = { username: 'john', bot: false, displayAvatarURL: () => 'https://cdn.example.com/a.png' };
+    const make = (id, content, ts) => ({
+      id,
+      author,
+      content,
+      createdTimestamp: ts,
+      attachments: new Collection(),
+      embeds: [],
+      stickers: new Collection(),
+      components: [],
+      mentions: { users: new Collection(), roles: new Collection() },
+    });
+    const state = { logged: [], dms: [], channelSent: [], deleted: false, updates: [], edits: [] };
+    const channel = {
+      id: 'tk',
+      name: 'ticket-john',
+      type: ChannelType.GuildText,
+      topic,
+      createdTimestamp: 1_700_000_000_000,
+      messages: {
+        fetch: async () => new Collection([['3', make('3', 'last <b>msg</b>', 3000)], ['2', make('2', 'second', 2000)], ['1', make('1', 'first', 1000)]]),
+      },
+      send: async (p) => state.channelSent.push(p),
+      delete: async () => {
+        state.deleted = true;
+      },
+    };
+    const logChannel = {
+      send: async (p) => {
+        if (logFails) throw new Error('Missing Access');
+        state.logged.push(p);
+      },
+    };
+    const interaction = {
+      channel,
+      user: { id: STAFF, username: 'mod' },
+      member: fakeMember([ROLE]),
+      memberPermissions: { has: () => false },
+      guild: { name: 'Guild', channels: { cache: new Collection(), fetch: async () => logChannel } },
+      client: { users: { fetch: async () => ({ username: 'john', send: async (p) => state.dms.push(p) }) } },
+      update: async (p) => state.updates.push(p),
+      editReply: async (p) => state.edits.push(p),
+      reply: async (p) => state.updates.push(p),
+    };
+    return { interaction, state };
+  }
+
+  await test('closing a ticket saves the transcript, DMs the owner and deletes the channel', async () => {
+    appConfig.ticketDeleteDelaySeconds = 0;
+    const { interaction, state } = closeFixture();
+    await loadInteractions().get('ticket:confirm').execute(interaction);
+    assert.equal(state.logged.length, 1);
+    const file = state.logged[0].files[0];
+    assert.equal(file.name, 'transcript-ticket-john.html');
+    assert.ok(state.logged[0].embeds[0].toJSON().fields.some((f) => f.name === 'Type' && /Discord Support/.test(f.value)));
+    const html = file.attachment.toString('utf8');
+    assert.ok(html.indexOf('first') < html.indexOf('second') && html.indexOf('second') < html.indexOf('last'));
+    assert.ok(!html.includes('<b>msg</b>'));
+    assert.equal(state.dms.length, 1);
+    assert.equal(state.deleted, true);
+  });
+
+  await test('if the transcript cannot be saved the ticket is NOT deleted', async () => {
+    appConfig.ticketDeleteDelaySeconds = 0;
+    const { interaction, state } = closeFixture({ logFails: true });
+    await loadInteractions().get('ticket:confirm').execute(interaction);
+    assert.equal(state.deleted, false);
+    assert.match(state.edits.at(-1).content, /did \*\*not\*\* delete/);
+  });
+
+  await test('people outside the ticket cannot close it', async () => {
+    const { interaction, state } = closeFixture();
+    interaction.user = { id: 'stranger', username: 'x' };
+    interaction.member = fakeMember([]);
+    await loadInteractions().get('ticket:confirm').execute(interaction);
+    assert.equal(state.deleted, false);
+    assert.match(state.updates[0].content, /Only the support team/);
   });
 
   console.log(`\n${process.exitCode ? 'SOME TESTS FAILED' : `All ${passed} checks passed`}`);

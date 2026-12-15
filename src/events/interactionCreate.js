@@ -52,7 +52,7 @@ module.exports = {
   async execute(client, interaction) {
     try {
       if (interaction.isChatInputCommand()) await handleCommand(client, interaction);
-      else if (interaction.isButton() || interaction.isModalSubmit()) await handleComponent(client, interaction);
+      else if (interaction.isButton() || interaction.isModalSubmit() || interaction.isStringSelectMenu()) await handleComponent(client, interaction);
     } catch (error) {
       await reportError(interaction, error);
     }

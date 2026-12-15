@@ -93,4 +93,30 @@ module.exports = {
         ? 'There is nothing to clear.'
         : 'There are no finished giveaways to clear. Running ones stay (use `include_running:True` to remove those too).',
   giveawayNone: 'No giveaways yet. Start one with `/giveaway start`.',
+
+  // /ticket
+  ticketNeedManageGuild: 'You need the **Manage Server** permission to do that.',
+  ticketNotInTicket: 'This only works inside a ticket channel.',
+  ticketStaffOnly: 'Only the support team can do that.',
+  ticketBadConfig: 'This ticket panel is broken. Ask an admin to send a new one with `/ticket panel`.',
+  ticketChooseType: 'What kind of help do you need?',
+  ticketAlready: (channelId) => `You already have an open ticket: <#${channelId}>`,
+  ticketRoleGone: 'The support role of this panel no longer exists. Ask an admin to send a new panel.',
+  ticketLogGone: 'The ticket log channel of this panel no longer exists. Ask an admin to send a new panel.',
+  ticketCategoryGone: 'The ticket category of this panel no longer exists. Ask an admin to send a new panel.',
+  ticketCreateFailed:
+    "I couldn't create your ticket. Please tell an admin to check that I have **Manage Channels** (and access to the ticket category).",
+  ticketCreated: (channelId) => `Your ticket is ready: <#${channelId}> ✅`,
+  ticketPanelNeedPerms: 'I need the **Manage Channels** permission to create tickets. Give it to my role first.',
+  ticketCategoryPerms: (categoryId) => `I need **Manage Channels** and **View Channel** in the category <#${categoryId}>.`,
+  ticketAddRemoveDone: (userId, added) =>
+    added ? `<@${userId}> was added to this ticket ✅` : `<@${userId}> was removed from this ticket ✅`,
+  ticketCannotRemoveOwner: 'You cannot remove the person who opened the ticket.',
+  ticketCloseAsk: 'Close this ticket? A transcript will be saved to the log channel and this channel will be deleted.',
+  ticketClosing: 'Closing the ticket, please wait...',
+  ticketAlreadyClosing: 'This ticket is already being closed.',
+  ticketCloseFailed:
+    "I couldn't save the transcript, so I did **not** delete the ticket. Check that I can send messages and attach files in the log channel, then try again.",
+  ticketClosedNotice: (userId, seconds) => `🔒 Ticket closed by <@${userId}>. This channel will be deleted in ${seconds} seconds.`,
+  ticketClosedDm: (guildName) => `Your ticket in **${guildName}** was closed. Here is a copy of the conversation.`,
 };
